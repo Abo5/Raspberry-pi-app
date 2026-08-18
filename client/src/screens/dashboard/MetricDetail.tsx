@@ -11,8 +11,8 @@ import { MetricChart } from '../../components/MetricChart';
 import { ListRow, Card } from '../../components/Shared';
 import { RANGE_MS, SeriesKey, TimeRange } from '../../types';
 import { rollupNote, SERIES } from '../../sim/metrics';
-import { useSeriesHistory } from '../../net/useSeriesHistory';
-import { fmtValue } from '../../lib/format';
+import { historyNote, useSeriesHistoryWithMeta } from '../../net/useSeriesHistory';
+import { fmtDuration, fmtValue } from '../../lib/format';
 import { alertTitle } from '../../sim/tunnel';
 
 export function MetricDetail() {
@@ -29,9 +29,13 @@ export function MetricDetail() {
   const [range, setRange] = useState<TimeRange>('6h');
 
   const tick = RANGE_MS[range] <= RANGE_MS['1h'] ? snapshot?.receivedAt : 0;
-  const samples = useSeriesHistory(seriesKey, RANGE_MS[range], tick);
+  const { samples, meta: history } = useSeriesHistoryWithMeta(seriesKey, RANGE_MS[range], tick);
+  const note = historyNote(history, RANGE_MS[range]);
 
+  // A real Pi computes these itself, over raw samples and excluding gaps. Only
+  // the demo needs them derived here.
   const stats = useMemo(() => {
+    if (history.stats) return history.stats;
     if (samples.length === 0) return null;
     const vs = samples.map((s) => s.v).sort((a, b) => a - b);
     const avg = vs.reduce((a, b) => a + b, 0) / vs.length;
@@ -41,7 +45,7 @@ export function MetricDetail() {
       max: vs[vs.length - 1],
       p95: vs[Math.floor(vs.length * 0.95)],
     };
-  }, [samples]);
+  }, [samples, history.stats]);
 
   const current = snapshot?.values[seriesKey];
   const f = current != null ? fmtValue(seriesKey, current) : null;
@@ -80,6 +84,7 @@ export function MetricDetail() {
           unit={meta.unit}
           formatValue={(x) => fmtValue(seriesKey, x).value}
           thresholds={thresholds}
+          subtitle={note ?? undefined}
         />
 
         {/* Stats strip */}
@@ -93,6 +98,12 @@ export function MetricDetail() {
             </View>
           ))}
         </View>
+        {history.excludedMs > 60_000 && (
+          <Text style={[type.footnote, { color: c.text.tertiary, marginTop: 6 }]}>
+            Computed over the data the Pi has; {fmtDuration(history.excludedMs / 1000)} of this
+            range has none.
+          </Text>
+        )}
 
         {/* Rules on this metric */}
         <Text style={[type.micro, { color: c.text.tertiary, marginTop: 28, marginBottom: 8 }]}>

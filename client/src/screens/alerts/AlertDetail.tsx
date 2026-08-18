@@ -5,6 +5,7 @@ import { Text, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useTheme } from '../../theme';
 import { useStore } from '../../store/useStore';
+import { acknowledgeAlert, snoozeAlertUntil } from '../../net/transport';
 import { Screen, Card } from '../../components/Shared';
 import { MetricChart } from '../../components/MetricChart';
 import { ActionButton } from '../../components/ActionButton';
@@ -26,8 +27,6 @@ export function AlertDetail() {
   const alert = useStore((s) => s.alerts.find((a) => a.id === route.params?.alertId));
   const rule = useStore((s) => s.rules.find((r) => r.id === alert?.ruleId));
   const agent = useStore((s) => s.agents.find((a) => a.id === s.currentAgentId));
-  const ackAlert = useStore((s) => s.ackAlert);
-  const snoozeAlert = useStore((s) => s.snoozeAlert);
 
   const samples = useMemo(() => {
     if (!alert) return [];
@@ -95,13 +94,13 @@ export function AlertDetail() {
             label={alert.acknowledgedAt ? 'Acknowledged' : 'Acknowledge'}
             variant="secondary"
             disabled={alert.acknowledgedAt != null}
-            onPress={() => ackAlert(alert.id)}
+            onPress={() => void acknowledgeAlert(alert.id)}
             style={{ flex: 1 }}
           />
           <ActionButton
             label="Snooze 1 hour"
             variant="secondary"
-            onPress={() => snoozeAlert(alert.id, Date.now() + 3_600_000)}
+            onPress={() => void snoozeAlertUntil(alert.id, Date.now() + 3_600_000)}
             style={{ flex: 1 }}
           />
         </View>

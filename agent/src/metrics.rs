@@ -47,7 +47,10 @@ impl Sampler {
                 let dtotal = cpu.total.saturating_sub(prev.total) as f64;
                 let didle = cpu.idle.saturating_sub(prev.idle) as f64;
                 if dtotal > 0.0 {
-                    v.insert("cpu.util_pct".into(), ((dtotal - didle) / dtotal * 100.0).clamp(0.0, 100.0));
+                    v.insert(
+                        "cpu.util_pct".into(),
+                        ((dtotal - didle) / dtotal * 100.0).clamp(0.0, 100.0),
+                    );
                 }
             }
             self.prev_cpu = Some(cpu);
@@ -57,7 +60,10 @@ impl Sampler {
         }
         if let Some((total, avail)) = read_mem() {
             if total > 0 {
-                v.insert("mem.used_pct".into(), (1.0 - avail as f64 / total as f64) * 100.0);
+                v.insert(
+                    "mem.used_pct".into(),
+                    (1.0 - avail as f64 / total as f64) * 100.0,
+                );
                 v.insert("mem.available_bytes".into(), avail as f64 * 1024.0);
             }
         }

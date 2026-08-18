@@ -1,7 +1,7 @@
 // Rule editor (§13.3). The backtest preview is the feature: every change
 // re-computes "this would have fired N times in the last 24 hours" against
 // history — the difference between a rule you guess at and one you can see.
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useTheme, withAlpha } from '../../theme';
@@ -10,9 +10,12 @@ import { Screen, Card } from '../../components/Shared';
 import { MetricChart } from '../../components/MetricChart';
 import { ActionButton } from '../../components/ActionButton';
 import { AlertRule, SeriesKey, Severity } from '../../types';
-import { sampleSeries, SERIES } from '../../sim/metrics';
-import { backtestSpans } from '../../sim/backtest';
+import { SERIES } from '../../sim/metrics';
+import { backtestRule, BacktestResult, removeRule, saveRule } from '../../net/transport';
+import { useSeriesHistory } from '../../net/useSeriesHistory';
 import { fmtClock, fmtDuration, fmtValue } from '../../lib/format';
+
+const WINDOW_MS = 24 * 3_600_000;
 
 const EDITABLE: SeriesKey[] = ['cpu.temp_c', 'cpu.util_pct', 'mem.used_pct', 'disk.used_pct', 'load.1m'];
 
@@ -21,9 +24,8 @@ export function RuleEditor() {
   const nav = useNavigation<any>();
   const route = useRoute<any>();
   const existing = useStore((s) => s.rules.find((r) => r.id === route.params?.ruleId));
-  const upsertRule = useStore((s) => s.upsertRule);
-  const deleteRule = useStore((s) => s.deleteRule);
   const connection = useStore((s) => s.connection);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const [seriesKey, setSeriesKey] = useState<SeriesKey>(existing?.seriesKey ?? route.params?.seriesKey ?? 'cpu.temp_c');
   const [op, setOp] = useState<'above' | 'below'>(existing?.op ?? 'above');
@@ -37,18 +39,29 @@ export function RuleEditor() {
   const thresholdInvalid = Number.isNaN(th);
   const dwellInvalid = Number.isNaN(dw) || dw < 5;
 
-  const samples = useMemo(() => {
-    const to = Date.now();
-    return sampleSeries(seriesKey, to - 24 * 3_600_000, to, 240);
-  }, [seriesKey]);
+  // The chart is the Pi's own last 24 h when this is a real Pi.
+  const samples = useSeriesHistory(seriesKey, WINDOW_MS);
 
-  // Backtest: spans where the predicate held for at least the dwell.
-  const backtest = useMemo(() => {
-    if (thresholdInvalid || dwellInvalid) return null;
-    return { spans: backtestSpans(samples, { op, threshold: th, dwellS: dw }, Date.now()) };
-  }, [samples, th, dw, op, thresholdInvalid, dwellInvalid]);
+  // Backtest: spans where the predicate held for at least the dwell. On a real
+  // Pi the Agent computes this over its stored samples, so the preview and the
+  // live rule cannot disagree.
+  const [backtest, setBacktest] = useState<BacktestResult | null>(null);
+  const invalid = thresholdInvalid || dwellInvalid;
+  useEffect(() => {
+    if (invalid) {
+      setBacktest(null);
+      return;
+    }
+    let alive = true;
+    backtestRule({ seriesKey, op, threshold: th, dwellS: dw }, WINDOW_MS).then((r) => {
+      if (alive) setBacktest(r);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [seriesKey, op, th, dw, invalid]);
 
-  const save = () => {
+  const save = async () => {
     const rule: AlertRule = {
       id: existing?.id ?? `rule-${Date.now()}`,
       seriesKey,
@@ -59,7 +72,11 @@ export function RuleEditor() {
       enabled: existing?.enabled ?? true,
       notify: existing?.notify ?? true,
     };
-    upsertRule(rule);
+    const error = await saveRule(rule);
+    if (error) {
+      setSaveError(error);
+      return;
+    }
     nav.goBack();
   };
 
@@ -74,6 +91,7 @@ export function RuleEditor() {
 
   const offline = connection.kind !== 'connected';
   const last = backtest?.spans[backtest.spans.length - 1];
+  const coveredS = (backtest?.coverage ?? []).reduce((sum, i) => sum + Math.max(0, i.to - i.from), 0) / 1000;
 
   return (
     <Screen>
@@ -210,16 +228,37 @@ export function RuleEditor() {
         />
       </View>
       {backtest && (
-        <Text style={[type.callout, { color: c.status.info, marginTop: 10 }]}>
-          {backtest.spans.length === 0
-            ? 'This would not have fired in the last 24 hours.'
-            : `This would have fired ${backtest.spans.length} time${backtest.spans.length === 1 ? '' : 's'} in the last 24 hours — most recently at ${fmtClock(last!.from)}, for ${fmtDuration((last!.to - last!.from) / 1000)}.`}
+        <>
+          <Text style={[type.callout, { color: c.status.info, marginTop: 10 }]}>
+            {backtest.spans.length === 0
+              ? 'This would not have fired in the last 24 hours.'
+              : `This would have fired ${backtest.spans.length} time${backtest.spans.length === 1 ? '' : 's'} in the last 24 hours — most recently at ${fmtClock(last!.from)}, for ${fmtDuration((last!.to - last!.from) / 1000)}.`}
+          </Text>
+          {/* How much history the answer rests on. A preview over 20 minutes of
+              data must not read like one over a day. */}
+          {backtest.fromRealHistory && (
+            <Text style={[type.footnote, { color: c.text.tertiary, marginTop: 4 }]}>
+              {coveredS === 0
+                ? 'The Pi has no stored history for this window yet.'
+                : `Tested against ${fmtDuration(coveredS)} of stored history.`}
+            </Text>
+          )}
+        </>
+      )}
+      {!backtest && !invalid && (
+        <Text style={[type.footnote, { color: c.text.tertiary, marginTop: 10 }]}>
+          Could not reach the Pi for a preview.
         </Text>
       )}
 
+      {saveError && (
+        <Text style={[type.footnote, { color: c.status.critical, marginTop: 12 }]}>
+          The Pi refused this rule: {saveError}
+        </Text>
+      )}
       <ActionButton
         label="Save"
-        onPress={save}
+        onPress={() => void save()}
         disabled={thresholdInvalid || dwellInvalid || offline}
         disabledReason={
           offline ? 'Rules are stored on the Pi, which is offline.' : 'Fix the highlighted fields first.'
@@ -231,8 +270,10 @@ export function RuleEditor() {
           label="Delete rule"
           variant="destructive"
           onPress={() => {
-            deleteRule(existing.id);
-            nav.goBack();
+            void removeRule(existing.id).then((error) => {
+              if (error) setSaveError(error);
+              else nav.goBack();
+            });
           }}
           style={{ marginTop: 10 }}
         />

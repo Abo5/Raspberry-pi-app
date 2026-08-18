@@ -47,28 +47,75 @@ export function MetricChart({
     return { min: lo - pad, max: hi + pad };
   }, [samples, thresholds]);
 
-  const x = (i: number) => (i / Math.max(1, samples.length - 1)) * width;
+  // X is time, not sample index. With real history the spacing between samples
+  // is not uniform — an Agent that was down leaves a hole — and plotting by
+  // index would quietly squeeze that hole shut.
+  const t0 = samples.length ? samples[0].t : 0;
+  const tN = samples.length ? samples[samples.length - 1].t : 1;
+  const span = tN - t0 || 1;
+  const x = (i: number) =>
+    samples.length <= 1 ? 0 : ((samples[i].t - t0) / span) * width;
   const y = (v: number) => height - ((v - min) / (max - min)) * height;
 
-  const linePath = useMemo(() => {
-    let d = '';
-    samples.forEach((s, i) => {
-      d += `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(s.v).toFixed(1)}`;
-    });
-    return d;
-  }, [samples, width, min, max]);
+  /**
+   * Split the samples wherever the Agent has no data, so a gap is drawn as a gap.
+   * The threshold is relative to the run's own cadence: anything more than 2.5×
+   * the typical spacing is a hole, not a sample interval.
+   */
+  const segments = useMemo(() => {
+    if (samples.length < 2) return samples.length ? [[0]] : [];
+    const deltas = samples.slice(1).map((s, i) => s.t - samples[i].t);
+    const sorted = [...deltas].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)] || 1;
+    const maxStep = Math.max(median * 2.5, 1);
+    const out: number[][] = [[0]];
+    for (let i = 1; i < samples.length; i++) {
+      if (samples[i].t - samples[i - 1].t > maxStep) out.push([i]);
+      else out[out.length - 1].push(i);
+    }
+    return out;
+  }, [samples]);
+
+  /** One line path (and matching area path) per continuous run. */
+  const paths = useMemo(() => {
+    return segments
+      .filter((seg) => seg.length > 0)
+      .map((seg) => {
+        let line = '';
+        seg.forEach((i, k) => {
+          line += `${k === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(samples[i].v).toFixed(1)}`;
+        });
+        const first = x(seg[0]).toFixed(1);
+        const last = x(seg[seg.length - 1]).toFixed(1);
+        // A single-sample run has no line to fill; close it as a hairline.
+        const area = `${line}L${last},${height}L${first},${height}Z`;
+        return { line, area };
+      });
+  }, [segments, samples, width, min, max]);
 
   const onLayout = (e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width);
   const active = scrubIdx != null ? samples[scrubIdx] : samples[samples.length - 1];
 
   const handleTouch = (evt: { nativeEvent: { locationX: number } }) => {
     if (!scrubEnabled || !samples.length || width === 0) return;
-    const i = Math.round((evt.nativeEvent.locationX / width) * (samples.length - 1));
-    setScrubIdx(Math.min(samples.length - 1, Math.max(0, i)));
+    // Nearest sample by position, since position is now time-based.
+    const target = evt.nativeEvent.locationX;
+    let best = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < samples.length; i++) {
+      const d = Math.abs(x(i) - target);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    }
+    setScrubIdx(best);
   };
 
   const gridYs = [0.25, 0.5, 0.75].map((f) => height * f);
-  const tickIdxs = samples.length > 1 ? [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * (samples.length - 1))) : [];
+  // Ticks are fractions of the *time* axis, matching where the labels sit on
+  // screen. Taking them from sample indices would mislabel an uneven series.
+  const tickTs = samples.length > 1 ? [0, 0.25, 0.5, 0.75, 1].map((f) => t0 + f * span) : [];
 
   return (
     <View
@@ -122,8 +169,19 @@ export function MetricChart({
                 strokeDasharray="4,3"
               />
             ))}
-            <Path d={`${linePath}L${width},${height}L0,${height}Z`} fill={stroke} opacity={0.08} />
-            <Path d={linePath} stroke={stroke} strokeWidth={2} fill="none" strokeLinejoin="round" />
+            {paths.map((p, i) => (
+              <Path key={`a${i}`} d={p.area} fill={stroke} opacity={0.08} />
+            ))}
+            {paths.map((p, i) => (
+              <Path
+                key={`l${i}`}
+                d={p.line}
+                stroke={stroke}
+                strokeWidth={2}
+                fill="none"
+                strokeLinejoin="round"
+              />
+            ))}
             {scrubIdx != null && (
               <>
                 <Line x1={x(scrubIdx)} y1={0} x2={x(scrubIdx)} y2={height} stroke={c.text.secondary} strokeWidth={1} />
@@ -136,9 +194,9 @@ export function MetricChart({
       </View>
 
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4, height: 20 }}>
-        {tickIdxs.map((i, n) => (
+        {tickTs.map((t, n) => (
           <Text key={n} style={[type.metricS, { color: c.viz.tick, fontSize: 11 }]}>
-            {fmtClock(samples[i].t)}
+            {fmtClock(t)}
           </Text>
         ))}
       </View>

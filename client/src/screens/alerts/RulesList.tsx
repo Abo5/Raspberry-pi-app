@@ -4,6 +4,7 @@ import { Switch, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useTheme } from '../../theme';
 import { useStore } from '../../store/useStore';
+import { saveRule } from '../../net/transport';
 import { Screen, Card, ListRow, Eyebrow } from '../../components/Shared';
 import { EmptyState } from '../../components/States';
 import { ActionButton } from '../../components/ActionButton';
@@ -14,7 +15,6 @@ export function RulesList() {
   const { c } = useTheme();
   const nav = useNavigation<any>();
   const rules = useStore((s) => s.rules);
-  const upsertRule = useStore((s) => s.upsertRule);
 
   const keys = [...new Set(rules.map((r) => r.seriesKey))];
 
@@ -47,7 +47,7 @@ export function RulesList() {
                         right={
                           <Switch
                             value={r.enabled}
-                            onValueChange={(v) => upsertRule({ ...r, enabled: v })}
+                            onValueChange={(v) => void saveRule({ ...r, enabled: v })}
                             trackColor={{ true: c.accent.base }}
                             style={{ transform: [{ scale: 0.8 }] }}
                           />

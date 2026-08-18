@@ -47,6 +47,7 @@ Track A is Phase 1 of Track B — nothing is thrown away.
 | 09 | [Security Design](09-SECURITY.md) | Threat model, key hierarchy, pairing ceremony, transport crypto, hardening. |
 | 10 | [Implementation Plan](10-IMPLEMENTATION-PLAN.md) | Phases, milestones, work breakdown, definition of done, risks. |
 | 11 | [Local MVP Guide](11-LOCAL-MVP.md) | The concrete fastest path: build a minimal Agent + wire the client to it on your LAN. |
+| [12-TRACEABILITY](12-TRACEABILITY.md) | Every FR/NFR mapped to a named test — or to an explicit "not met yet". |
 
 ## 4. Target hardware & software baseline
 

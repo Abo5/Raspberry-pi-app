@@ -5,9 +5,18 @@ edition = "2021"
 description = "Raspberry App Agent — telemetry + shell daemon for the Pi (Phase 1 LAN MVP)"
 license = "MIT"
 
+[lib]
+name = "raspberry_agent"
+path = "src/lib.rs"
+
 [[bin]]
 name = "raspberry-agent"
 path = "src/main.rs"
+
+# The privileged half: root, tiny, allow-list-only. See planning/05-AGENT.md §1.
+[[bin]]
+name = "raspberry-agent-helper"
+path = "src/bin/helper.rs"
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }
@@ -24,6 +33,23 @@ portable-pty = "0.8"
 qrcode = "0.14"
 rand = "0.8"
 libc = "0.2"
+toml = "0.8"
+sha2 = "0.10"
+# Noise IK for the Track B session (planning/09-SECURITY.md §4).
+snow = "0.9"
+tokio-tungstenite = "0.24"
+# `bundled` compiles SQLite in, so the Pi needs no libsqlite3-dev and the binary
+# behaves identically on Bookworm and Trixie.
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[dev-dependencies]
+# Drive the real router in-process instead of binding a port.
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+tempdir = "0.3"
+# The Track B test runs the Agent against the *real* Rendezvous, not a mock.
+raspberry-rendezvous = { path = "../rendezvous" }
+axum = { version = "0.7", features = ["ws"] }
 
 [profile.release]
 opt-level = "z"

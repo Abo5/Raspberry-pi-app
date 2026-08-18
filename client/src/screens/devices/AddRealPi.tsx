@@ -55,10 +55,16 @@ export function AddRealPi() {
       model: facts.model || 'Raspberry Pi',
       os: facts.os || 'Raspberry Pi OS',
       agentVersion: facts.agent_version || '—',
-      fingerprintHex: '0000000000000000000000000000000000000000000000000000000000000000',
-      fingerprintWords: ['local', 'network', 'trusted', 'lan', 'direct', 'pi'],
+      // The Agent's real fingerprint, derived from its static key. If an older
+      // Agent doesn't report one, show nothing rather than a placeholder that
+      // looks like a key.
+      fingerprintHex: facts.identity?.fingerprintHex ?? '',
+      fingerprintWords: facts.identity?.fingerprintWords ?? [],
       pairedAt: now,
-      verifiedAt: now,
+      // NOT verified: this link has no handshake, so the identity above is only
+      // asserted. Claiming otherwise would be the one lie the whole trust model
+      // rests on. It becomes verifiable with the Noise transport.
+      verifiedAt: null,
     });
     setStore({ endpoints: { ...useStore.getState().endpoints, [id]: ep }, currentAgentId: id });
     if (wasPaired) {

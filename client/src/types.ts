@@ -104,6 +104,12 @@ export interface AgentAction {
   dropsTunnel: boolean;
   confirmText?: string; // extra consequence line
   lastRun?: { at: number; exitCode: number; durationS: number };
+  /** Executed by the Pi's root helper rather than the Agent user. */
+  privileged?: boolean;
+  /** False when the Pi says it currently cannot run this (e.g. no root helper). */
+  available?: boolean;
+  /** Why, in the Pi's own words. Shown instead of letting the tap fail. */
+  unavailableReason?: string;
 }
 
 export interface TrustedDevice {

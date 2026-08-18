@@ -46,6 +46,8 @@ interface State {
 
   shellBuffer: string[]; // scrollback — never cleared by errors (§11.4)
   shellSessionStartedAt: number | null;
+  /** The Agent-side PTY id, so leaving and returning lands in the same shell. */
+  shellSessionId: string | null;
 
   firstRunCardDismissed: boolean;
 
@@ -111,6 +113,7 @@ export const useStore = create<State>((set, get) => ({
 
   shellBuffer: [],
   shellSessionStartedAt: null,
+  shellSessionId: null,
 
   firstRunCardDismissed: false,
 
@@ -164,6 +167,8 @@ export const useStore = create<State>((set, get) => ({
       alerts: [],
       shellBuffer: [],
       shellSessionStartedAt: null,
+      // Unpairing must not leave a session id pointing at a Pi we no longer trust.
+      shellSessionId: null,
     });
   },
 

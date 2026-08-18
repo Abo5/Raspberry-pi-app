@@ -6,17 +6,18 @@
 //    and the PTY echoes it. ANSI escape sequences are stripped for a simple,
 //    readable renderer (full xterm emulation is a later polish).
 //  - SIM: the demo Pi uses canned responses that read the simulated metrics.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View,
 } from 'react-native';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { useTheme } from '../../theme';
 import { type as t, mono } from '../../theme/typography';
 import { useStore } from '../../store/useStore';
 import { dark } from '../../theme/colors';
 import { metricValue } from '../../sim/metrics';
 import { fmtTemp } from '../../lib/format';
-import { openLocalShell } from '../../net/localTransport';
+import { openLocalShell, ShellAttached, ShellHandle } from '../../net/localTransport';
 
 const PROMPT = 'pi@pi5-livingroom:~ $';
 
@@ -76,6 +77,35 @@ export function ShellScreen() {
   const real = !!endpoint;
 
   const fontSize = useStore((s) => s.settings.terminalFontSize);
+  // FR-043: the shell is a security-sensitive surface. When the setting is on,
+  // nothing is opened until the device owner is confirmed — the PTY request is
+  // not sent first and cancelled afterwards.
+  const requireBio = useStore((s) => s.settings.requireBioShellDesktop);
+  const [unlocked, setUnlocked] = useState(!requireBio);
+  const [authFailed, setAuthFailed] = useState(false);
+
+  const authenticate = useCallback(async () => {
+    setAuthFailed(false);
+    if (!(await LocalAuthentication.hasHardwareAsync())) {
+      // No biometric hardware (e.g. the simulator): the passcode prompt below is
+      // the fallback, and if that isn't available either we say so rather than
+      // quietly dropping the requirement.
+      const enrolled = await LocalAuthentication.isEnrolledAsync();
+      if (!enrolled) {
+        setAuthFailed(true);
+        return;
+      }
+    }
+    const res = await LocalAuthentication.authenticateAsync({
+      promptMessage: `Open a shell on ${agentId ? 'this Pi' : 'the demo Pi'}`,
+    });
+    if (res.success) setUnlocked(true);
+    else setAuthFailed(true);
+  }, [agentId]);
+
+  useEffect(() => {
+    if (requireBio && !unlocked) void authenticate();
+  }, [requireBio, unlocked, authenticate]);
   const [input, setInput] = useState('');
   const inputRef = useRef<TextInput>(null);
   const scrollRef = useRef<ScrollView>(null);
@@ -87,22 +117,44 @@ export function ShellScreen() {
 
   // REAL stream (local to the screen)
   const [realText, setRealText] = useState('');
-  const shellRef = useRef<ReturnType<typeof openLocalShell> | null>(null);
+  const shellRef = useRef<ShellHandle | null>(null);
+  // The Pi keeps a dropped PTY alive for a grace period; remembering its id is
+  // what lets leaving and coming back land in the *same* shell rather than a new
+  // one. Kept in the store so it survives navigating away.
+  const shellSessionId = useStore((s) => s.shellSessionId);
+  const [attached, setAttached] = useState<ShellAttached | null>(null);
 
   useEffect(() => {
+    if (!unlocked) return undefined;
     if (real && endpoint) {
-      setRealText(`Connecting to ${endpoint.ip}…\n`);
-      const handle = openLocalShell(endpoint, {
-        onData: (text) => setRealText((prev) => (prev + stripAnsi(text)).slice(-40000)),
-        onClose: () => setRealText((prev) => prev + '\n[shell disconnected]\n'),
-      });
+      const resuming = shellSessionId ?? undefined;
+      setRealText(resuming ? `Reconnecting to your session on ${endpoint.ip}…\n` : `Connecting to ${endpoint.ip}…\n`);
+      const handle = openLocalShell(
+        endpoint,
+        {
+          onData: (text) => setRealText((prev) => (prev + stripAnsi(text)).slice(-40000)),
+          onClose: () =>
+            setRealText(
+              (prev) => prev + '\n[disconnected — your shell is held on the Pi for a short while]\n',
+            ),
+          onAttached: (info) => {
+            setAttached(info);
+            setStore({ shellSessionId: info.session });
+          },
+          // Notices are the Agent telling the truth about something (dropped
+          // output, a refused reattach); they belong in the transcript.
+          onNotice: (text) => setRealText((prev) => (prev + stripAnsi(text)).slice(-40000)),
+        },
+        resuming,
+      );
       shellRef.current = handle;
       // best-effort initial resize
       handle.resize(96, 30);
       setStore({ shellSessionStartedAt: Date.now() });
       setTimeout(() => inputRef.current?.focus(), 400);
       return () => {
-        handle.close();
+        // Detach, don't close: leaving the screen must not kill a running job.
+        handle.detach();
         shellRef.current = null;
       };
     }
@@ -119,7 +171,7 @@ export function ShellScreen() {
     }
     setTimeout(() => inputRef.current?.focus(), 400);
     return undefined;
-  }, [real]);
+  }, [real, unlocked]);
 
   const lines = useMemo(() => (real ? realText.split('\n') : simBuffer), [real, realText, simBuffer]);
 
@@ -161,12 +213,60 @@ export function ShellScreen() {
 
   const lineStyle = { fontFamily: mono, fontSize, lineHeight: Math.round(fontSize * 1.3), color: term.ansi[7] };
 
+  if (!unlocked) {
+    return (
+      <View style={{ flex: 1, backgroundColor: term.ground, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+        <Text style={[t.title3, { color: term.ansi[7], textAlign: 'center' }]}>
+          Confirm it's you
+        </Text>
+        <Text style={[t.footnote, { color: term.ansi[7], textAlign: 'center', marginTop: 8 }]}>
+          A shell can change anything on this Pi, so it needs your face or passcode
+          first. You can turn this off in Settings → Security.
+        </Text>
+        {authFailed && (
+          <Text style={[t.footnote, { color: c.status.warning, textAlign: 'center', marginTop: 12 }]}>
+            Not confirmed — the shell was not opened.
+          </Text>
+        )}
+        <Pressable
+          onPress={() => void authenticate()}
+          style={{
+            marginTop: 20,
+            paddingHorizontal: 20,
+            height: 44,
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor: c.border.strong,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Text style={[t.body, { color: c.accent.base }]}>Try again</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: term.ground }}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={90}
     >
+      {real && attached && !attached.sandboxed && (
+        <Text
+          style={{
+            fontFamily: mono,
+            fontSize: 11,
+            color: term.ansi[3],
+            paddingHorizontal: 8,
+            paddingTop: 4,
+          }}
+        >
+          This shell is not in its own systemd unit — sudo and /usr may behave
+          differently from the console.
+        </Text>
+      )}
       <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 8, paddingTop: 4 }}>
         {lines.map((line, i) => (
           <Text key={i} style={lineStyle}>
@@ -200,10 +300,24 @@ export function ShellScreen() {
         style={{ maxHeight: 44, backgroundColor: c.surface.raised2, borderTopWidth: 1, borderTopColor: c.border.hairline }}
         contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 4, gap: 6 }}
       >
-        {['⎋', '⇥', '^C', '|', '~', '/', '-', '_', 'sudo ', 'clear'].map((k) => (
+        {['⎋', '⇥', '^C', '|', '~', '/', '-', '_', 'sudo ', 'clear', 'end session'].map((k) => (
           <Pressable
             key={k}
-            onPress={() => (k === 'clear' && !real ? (setInput('clear'), submit()) : sendKey(k))}
+            onPress={() => {
+              if (k === 'end session') {
+                // Deliberately end it, rather than leaving it held for reattach.
+                shellRef.current?.close();
+                setStore({ shellSessionId: null });
+                setRealText((prev) => prev + '\n[session ended]\n');
+                return;
+              }
+              if (k === 'clear' && !real) {
+                setInput('clear');
+                submit();
+                return;
+              }
+              sendKey(k);
+            }}
             hitSlop={6}
             style={({ pressed }) => ({
               minWidth: 44,

@@ -14,9 +14,9 @@ cards, a floating pill tab bar, and a royal-purple accent.
 
 | Path | What it is | Status |
 |---|---|---|
-| [`client/`](client) | The iOS app — React Native (Expo SDK 57) + TypeScript. | ✅ Built. Telemetry is currently **simulated** in-app; 65 unit tests. |
-| [`agent/`](agent) | The Pi daemon — Rust. Samples real metrics and serves them + an interactive shell over a local HTTP/WS API. | ✅ Phase-1 built & compiles (`cargo check` clean). |
-| [`rendezvous/`](planning/06-RENDEZVOUS.md) | Zero-knowledge relay so the phone reaches the Pi from anywhere. | ⬜ Spec only (Track B). |
+| [`client/`](client) | The iOS app — React Native (Expo SDK 57) + TypeScript. | ✅ Built. Drives a **real** Agent when one is paired; the demo Pi stays simulated. 95 tests. |
+| [`agent/`](agent) | The Pi daemon — Rust. Real metrics, SQLite history, allow-listed actions (privileged ones via a separate root helper), rules/alerts, PTY shell. | ✅ Phases 1–2, **running and verified on a Pi 5 / Trixie**. 118 tests. |
+| [`rendezvous/`](rendezvous) | Zero-knowledge broker so the phone reaches the Pi from anywhere — signalling, relay, contentless wake push. | ✅ Built & tested (37 tests incl. RDV-4). Needs a VPS to run; the Agent/client ends of Track B are not built yet. |
 | [`planning/`](planning) | Current, implementation-ready docs: BRD, SRS, TRD, architecture, agent/rendezvous specs, protocol, data model, security, plan, local-MVP guide. | ✅ |
 | [`docs/`](docs) | The original deep-design specification (threat model, wire framing, design system) — reference. | ✅ |
 
@@ -36,29 +36,40 @@ cards, a floating pill tab bar, and a royal-purple accent.
 - **Widgets** — a gallery of 35 Home/Lock-Screen widget designs.
 - **Settings** — security, appearance, data & retention, diagnostics.
 
-> Telemetry, the desktop stream, and the tunnel are **simulated** in the client
-> today (`client/src/sim/`). The `agent/` daemon already serves **real** metrics
-> and a **real** shell over its local API — wiring the client to it is the next
-> step (see [`planning/11-LOCAL-MVP.md`](planning/11-LOCAL-MVP.md)).
+> **What is real and what is not.** Paired with an Agent on your network, the app
+> shows that Pi's real telemetry and history, opens a real shell, runs the real
+> allow-listed actions, and reads alerts the Pi itself evaluated. Still simulated:
+> the **remote-desktop stream** (Phase 5), **push notifications and widgets**
+> (Phase 4), and the built-in **demo Pi** — which exists so the UI is explorable
+> without hardware, and is labelled as a demo. Reaching the Pi from outside your
+> LAN needs Phase 3. See [`planning/MASTER-PLAN.md`](planning/MASTER-PLAN.md) for
+> exactly where the line is.
 
 ## Run the app (iOS Simulator)
+
+Building the app needs **macOS with Xcode**. Typechecking and testing it does not.
 
 ```sh
 cd client
 npm install
-npx expo run:ios --device "iPhone 16 Pro Max"   # native build (no Expo Go)
-# or, for quick JS-only iteration:
-npx expo start --ios
-npm test                                         # 65 Jest tests
+npx tsc --noEmit                                 # typecheck   (anywhere)
+npm test                                         # 95 Jest tests (anywhere)
+npx expo run:ios --device "iPhone 16 Pro Max"    # native build (macOS only)
+npx expo start --ios                             # JS-only iteration (macOS only)
 ```
 
-## Run the Agent (on a Pi, or a host for a smoke test)
+## Run the Agent (on the Pi)
 
 ```sh
 cd agent
-cargo run          # prints a pairing QR { ip, port, token } and serves the API
-# GET /snapshot, /series, /agent ; WS /telemetry, /shell  (bearer-token auth)
+cargo run                    # prints a pairing QR { ip, port, token } and serves the API
+./install.sh                 # or: install it as a systemd --user service
+sudo ./install-helper.sh     # optional: the root helper for privileged actions
 ```
+
+Then in the app: **add a device → "Connect to a Pi on my network"** → scan the QR
+or type the ip / port / token. Full endpoint list and configuration:
+[`agent/README.md`](agent/README.md).
 
 ## Principles
 
@@ -71,9 +82,12 @@ cargo run          # prints a pairing QR { ip, port, token } and serves the API
 
 ## Roadmap (short)
 
-P1 LAN MVP (real telemetry + shell) → P2 storage + actions + alerts → P3 internet
-+ E2EE + Rendezvous → P4 push + widgets → P5 remote desktop → P6 hardening +
-release. Full plan in [`planning/10-IMPLEMENTATION-PLAN.md`](planning/10-IMPLEMENTATION-PLAN.md).
+✅ P1 LAN MVP (real telemetry + shell) → ✅ P2 storage + actions + alerts → ⬜ P3
+internet + E2EE + Rendezvous *(needs a VPS)* → ⬜ P4 push + widgets *(needs macOS +
+an Apple account)* → ⬜ P5 remote desktop → ⬜ P6 hardening + release.
+
+The single sequential plan, with what is done and what each remaining phase needs,
+is [`planning/MASTER-PLAN.md`](planning/MASTER-PLAN.md).
 
 ## License
 

@@ -11,7 +11,7 @@ import { Screen, Card, ListRow, Eyebrow } from '../../components/Shared';
 import { ConnectionBanner } from '../../components/ConnectionBanner';
 import { DestructiveConfirm } from '../../components/DestructiveConfirm';
 import { EmptyState } from '../../components/States';
-import { runAction } from '../../sim/tunnel';
+import { runAgentAction } from '../../net/transport';
 import { AgentAction } from '../../types';
 import { fmtClock, fmtDuration } from '../../lib/format';
 
@@ -31,7 +31,7 @@ export function ActionsScreen() {
     if (action.destructive) {
       setConfirming(action);
     } else {
-      runAction(action.id);
+      void runAgentAction(action.id);
     }
   };
 
@@ -46,7 +46,7 @@ export function ActionsScreen() {
       });
       if (!res.success) return;
     }
-    runAction(action.id);
+    void runAgentAction(action.id);
     if (action.dropsTunnel) nav.navigate('RebootWatch');
   };
 
@@ -75,7 +75,12 @@ export function ActionsScreen() {
               <Card destructive={destructiveGroup}>
                 {items.map((a, i) => {
                   const running = runningId === a.id;
-                  const sub = running
+                  // The Pi tells us when it can't run something (§12) — show that
+                  // reason rather than letting the tap fail.
+                  const unavailable = a.available === false;
+                  const sub = unavailable
+                    ? `${a.command} · unavailable — ${a.unavailableReason ?? 'the Pi refused it'}`
+                    : running
                     ? `${a.name}…`
                     : a.lastRun
                       ? `${a.command} · last run ${fmtClock(a.lastRun.at)} · ${a.lastRun.exitCode === 0 ? 'ok' : `exit ${a.lastRun.exitCode}`}`
@@ -87,8 +92,8 @@ export function ActionsScreen() {
                       subtitle={sub}
                       mono
                       destructive={a.destructive}
-                      chevron={!running}
-                      disabled={!connected || (runningId != null && !running)}
+                      chevron={!running && !unavailable}
+                      disabled={!connected || unavailable || (runningId != null && !running)}
                       onPress={() => trigger(a)}
                       last={i === items.length - 1}
                     />
